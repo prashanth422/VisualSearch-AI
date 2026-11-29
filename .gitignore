@@ -1,0 +1,25 @@
+# Python environments
+.venv/
+.venv-tf/
+__pycache__/
+*.py[cod]
+
+# Dataset and generated models
+dataset/
+models/
+runtime/
+*.db
+*.sqlite3
+
+# Temporary files
+*.tmp
+*.log
+.DS_Store
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Streamlit
+.streamlit/secrets.toml
