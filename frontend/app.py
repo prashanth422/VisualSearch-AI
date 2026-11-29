@@ -17,7 +17,7 @@ import streamlit as st
 
 API_URL = os.getenv(
     "VISUAL_SEARCH_API_URL",
-    "http://localhost:8020"
+    "https://visualsearch-ai-7cqa.onrender.com"
 ).rstrip("/")
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
@@ -43,7 +43,7 @@ st.caption(
 
 
 # --------------------------------------------------
-# MODULE 1: TENSORFLOW PRODUCT CLASSIFICATION
+# MODULE 1: PRODUCT CLASSIFICATION
 # --------------------------------------------------
 
 st.header("AI Product Classification")
@@ -69,7 +69,11 @@ if product_image and st.button(
 
     try:
         if not TF_PYTHON.exists():
-            st.error("TensorFlow Python environment was not found.")
+            st.error(
+                "The local TensorFlow environment is unavailable. "
+                "Cloud classification needs a cloud-compatible "
+                "TensorFlow setup and model file."
+            )
 
         elif not CLASSIFIER_SCRIPT.exists():
             st.error("Classifier script was not found.")
@@ -172,17 +176,38 @@ st.caption(
 try:
     health_response = httpx.get(
         f"{API_URL}/health",
-        timeout=10
+        timeout=120
     )
 
     health_response.raise_for_status()
     health = health_response.json()
 
-except Exception:
-    st.error(f"API unavailable at {API_URL}")
-    st.info(
-        "Start your FastAPI backend before using visual search."
+    st.success("Visual Search API connected successfully.")
+
+    health_col1, health_col2, health_col3 = st.columns(3)
+
+    health_col1.metric(
+        "API Status",
+        health.get("status", "unknown").title()
     )
+
+    health_col2.metric(
+        "Indexed Images",
+        health.get("indexed_images", 0)
+    )
+
+    health_col3.metric(
+        "Device",
+        health.get("device", "unknown").upper()
+    )
+
+except Exception as error:
+    st.error(f"API unavailable at {API_URL}")
+    st.warning(
+        "The Render backend may be starting or waking up. "
+        "Wait briefly and refresh the page."
+    )
+    st.caption(str(error))
     st.stop()
 
 
@@ -196,14 +221,14 @@ with st.sidebar:
 
     st.metric(
         "Indexed images",
-        health["indexed_images"]
+        health.get("indexed_images", 0)
     )
 
     st.caption(
-        f"{health['detector_backend']} + "
-        f"{health['encoder_backend']} | "
-        f"{health['device']} | "
-        f"{health['vector_backend']}"
+        f"{health.get('detector_backend', 'unknown')} + "
+        f"{health.get('encoder_backend', 'unknown')} | "
+        f"{health.get('device', 'unknown')} | "
+        f"{health.get('vector_backend', 'unknown')}"
     )
 
     upload = st.file_uploader(
@@ -218,28 +243,32 @@ with st.sidebar:
         width="stretch"
     ):
 
-        with st.spinner(
-            "Detecting objects and generating CLIP embedding..."
-        ):
+        try:
+            with st.spinner(
+                "Detecting objects and generating CLIP embedding..."
+            ):
 
-            response = httpx.post(
-                f"{API_URL}/v1/index/upload",
-                files={
-                    "file": (
-                        upload.name,
-                        upload.getvalue(),
-                        upload.type
-                    )
-                },
-                timeout=180
-            )
+                response = httpx.post(
+                    f"{API_URL}/v1/index/upload",
+                    files={
+                        "file": (
+                            upload.name,
+                            upload.getvalue(),
+                            upload.type
+                        )
+                    },
+                    timeout=240
+                )
 
-        if response.is_success:
-            st.success("Image indexed successfully!")
-            st.rerun()
+            if response.is_success:
+                st.success("Image indexed successfully!")
+                st.rerun()
 
-        else:
-            st.error(response.text)
+            else:
+                st.error(response.text)
+
+        except Exception as error:
+            st.error(f"Image indexing failed: {error}")
 
 
 # --------------------------------------------------
@@ -264,7 +293,7 @@ query = st.text_input(
 try:
     classes_response = httpx.get(
         f"{API_URL}/v1/classes",
-        timeout=10
+        timeout=120
     )
 
     classes_response.raise_for_status()
@@ -381,78 +410,82 @@ if st.button(
 
     else:
 
-        with st.spinner(
-            "Searching FAISS and applying YOLO object filters..."
-        ):
+        try:
+            with st.spinner(
+                "Searching FAISS and applying YOLO object filters..."
+            ):
 
-            response = httpx.post(
-                f"{API_URL}/v1/search",
-                json={
-                    "query": query,
-                    "objects": constraints,
-                    "object_mode": object_mode,
-                    "top_k": top_k,
-                    "semantic_weight": semantic_weight
-                },
-                timeout=120
-            )
+                response = httpx.post(
+                    f"{API_URL}/v1/search",
+                    json={
+                        "query": query,
+                        "objects": constraints,
+                        "object_mode": object_mode,
+                        "top_k": top_k,
+                        "semantic_weight": semantic_weight
+                    },
+                    timeout=240
+                )
 
-        if not response.is_success:
+            if not response.is_success:
 
-            st.error(response.text)
-
-        else:
-
-            payload = response.json()
-
-            st.caption(
-                f"{len(payload['hits'])} results from "
-                f"{payload['total_candidates']} candidates | "
-                f"{payload['latency_ms']:.1f} ms | "
-                f"{payload['vector_backend']}"
-            )
-
-            if not payload["hits"]:
-
-                st.info("No matching images found.")
+                st.error(response.text)
 
             else:
 
-                grid = st.columns(3)
+                payload = response.json()
 
-                for index, hit in enumerate(payload["hits"]):
+                st.caption(
+                    f"{len(payload['hits'])} results from "
+                    f"{payload['total_candidates']} candidates | "
+                    f"{payload['latency_ms']:.1f} ms | "
+                    f"{payload['vector_backend']}"
+                )
 
-                    with grid[index % 3]:
+                if not payload["hits"]:
 
-                        image_url = (
-                            f"{API_URL}{hit['image_url']}"
-                            f"?annotated="
-                            f"{'true' if annotated else 'false'}"
-                        )
+                    st.info("No matching images found.")
 
-                        st.image(
-                            image_url,
-                            width="stretch"
-                        )
+                else:
 
-                        st.markdown(
-                            f"**{hit['filename']}**"
-                        )
+                    grid = st.columns(3)
 
-                        st.caption(
-                            f"Hybrid: {hit['score']:.3f} | "
-                            f"Semantic: {hit['semantic_score']:.3f} | "
-                            f"Objects: {hit['object_score']:.3f}"
-                        )
+                    for index, hit in enumerate(payload["hits"]):
 
-                        st.json(
-                            hit["object_counts"],
-                            expanded=False
-                        )
+                        with grid[index % 3]:
+
+                            image_url = (
+                                f"{API_URL}{hit['image_url']}"
+                                f"?annotated="
+                                f"{'true' if annotated else 'false'}"
+                            )
+
+                            st.image(
+                                image_url,
+                                width="stretch"
+                            )
+
+                            st.markdown(
+                                f"**{hit['filename']}**"
+                            )
+
+                            st.caption(
+                                f"Hybrid: {hit['score']:.3f} | "
+                                f"Semantic: {hit['semantic_score']:.3f} | "
+                                f"Objects: {hit['object_score']:.3f}"
+                            )
+
+                            st.json(
+                                hit["object_counts"],
+                                expanded=False
+                            )
+
+        except Exception as error:
+            st.error(f"Search failed: {error}")
 
 
 # --------------------------------------------------
-# SYSTEM DESIGN INFORMATION
+# SYSTEM ARCHITECTURE
 # --------------------------------------------------
 
 with st.expander("System Architecture"):
